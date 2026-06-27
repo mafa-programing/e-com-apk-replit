@@ -1,0 +1,93 @@
+name: Build APK from ZIP
+
+on:
+  push:
+    paths:
+      - 'app.zip'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Extract web app from ZIP
+        run: |
+          mkdir -p www
+          unzip app.zip -d extracted/
+          # Handle nested directory (common when zipping a folder)
+          INNER=$(ls extracted/ | head -1)
+          if [ -d "extracted/$INNER" ] && [ "$(ls extracted/ | wc -l)" -eq 1 ]; then
+            mv extracted/$INNER/* www/ 2>/dev/null || mv extracted/$INNER/.[!.]* www/ 2>/dev/null || true
+          else
+            mv extracted/* www/ 2>/dev/null || true
+          fi
+          echo "=== Web files found in www/ ==="
+          ls -la www/
+
+      - name: Install Capacitor
+        run: |
+          npm install --save @capacitor/cli @capacitor/core @capacitor/android
+
+      - name: Initialize Capacitor project
+        run: |
+          npx cap init "E-Commerce App" "com.ecom.app" --web-dir=www
+
+      - name: Add Android platform
+        run: |
+          npx cap add android
+
+      - name: Sync web files into Android project
+        run: |
+          npx cap sync android
+
+      - name: Make gradlew executable
+        run: chmod +x android/gradlew
+
+      - name: Build debug APK
+        run: |
+          cd android
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Rename APK with version info
+        run: |
+          mkdir -p output
+          cp android/app/build/outputs/apk/debug/app-debug.apk output/ecommerce-app.apk
+          echo "APK size: $(du -sh output/ecommerce-app.apk | cut -f1)"
+
+      - name: Upload APK as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ecommerce-app-apk
+          path: output/ecommerce-app.apk
+          retention-days: 30
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: "E-Commerce APK (Build ${{ github.run_number }})"
+          body: |
+            Android APK built from app.zip
+
+            **Install:** Download `ecommerce-app.apk` and open it on your Android device.
+            You may need to enable "Install from unknown sources" in your Android settings.
+          files: output/ecommerce-app.apk
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
